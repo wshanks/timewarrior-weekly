@@ -4,7 +4,6 @@ import datetime
 import json
 import sys
 
-TZ_OFFSET = datetime.timedelta(hours=-5)
 FIRST_WEEK_DAY = 5  # Saturday
 
 
@@ -45,46 +44,45 @@ def parse_dt(x):
 
 
 def make_dates(interval):
-    start = parse_dt(interval["start"]) + TZ_OFFSET
+    start = parse_dt(interval["start"])
     if "end" in interval:
-        end = parse_dt(interval["end"]) + TZ_OFFSET
+        end = parse_dt(interval["end"])
     else:
-        end = datetime.datetime.now(datetime.UTC) + TZ_OFFSET
+        end = datetime.datetime.now(datetime.UTC)
     return Interval(start=start, end=end)
 
 
+def week_boundary(day):
+    # Interpret each midnight in the system's local zone for that date.
+    # Keep interval arithmetic in UTC so a repeated hour counts twice.
+    return datetime.datetime.combine(day, datetime.time()).astimezone(datetime.UTC)
+
+
 def split_interval(interval, end):
-    if interval.end < end:
-        return [WeekCounter(end=end, time=interval.duration)]
-
     intervals = []
+    start = interval.start
+    while True:
+        boundary = week_boundary(end)
+        if interval.end <= boundary:
+            intervals.append(WeekCounter(end=end, time=interval.end - start))
+            return intervals
 
-    while end < interval.start:
-        intervals.append(WeekCounter(end=end))
-        end = end + datetime.timedelta(days=7)
-
-    # Create new interval to avoid mutating input
-    interval = Interval(start=interval.start, end=interval.end)
-    while interval.start < interval.end:
-        stop = min(end, interval.end)
-        intervals.append(WeekCounter(end=end, time=stop - interval.start))
-        interval.start = stop
-        if end == interval.start:
-            end = end + datetime.timedelta(days=7)
-
-    return intervals
+        # A gap between entries can leave whole weeks with no time.
+        if start < boundary:
+            intervals.append(WeekCounter(end=end, time=boundary - start))
+            start = boundary
+        else:
+            intervals.append(WeekCounter(end=end))
+        end += datetime.timedelta(days=7)
 
 
 def main():
     data = read_json()
     data = [make_dates(d) for d in data]
 
-    start = data[0].start
+    start = data[0].start.astimezone().date()
     days_to_end_week = ((FIRST_WEEK_DAY - start.weekday()) % 7) or 7
-    end_week = (
-        datetime.datetime(start.year, start.month, start.day, tzinfo=datetime.UTC) +
-        datetime.timedelta(days=days_to_end_week)
-    )
+    end_week = start + datetime.timedelta(days=days_to_end_week)
     weeks = [WeekCounter(end=end_week)]
     for interval in data:
         splits = split_interval(interval, weeks[-1].end)
